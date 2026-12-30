@@ -198,7 +198,7 @@ function inferSubject(title: string): string {
   return rules.find(([pattern]) => pattern.test(t))?.[1] || "General"
 }
 
-function inferChapter(title: string, subject: string): string {
+function inferChapter(title: string): string {
   const t = title.toLowerCase()
   const rules: Array<[RegExp, string]> = [
     [/force/, "Force"], [/goods and service tax|\bgst\b/, "Goods and Service Tax"],
@@ -241,12 +241,12 @@ export function stdinToLectures(
     if (!videoTitle || !youTubeId) return []
     const subject = (row.Subject || "").trim() || inferSubject(videoTitle)
     return [{
-      chapter: (row.Chapter || "").trim() || inferChapter(videoTitle, subject),
+      chapter: (row.Chapter || "").trim() || inferChapter(videoTitle),
       videoTitle,
       youTubeId,
       notesTelegramLink: safeHttpsLink((row.NotesTelegramLink || "").trim(), ["t.me"]),
       notesDriveLink: safeHttpsLink((row.NotesDriveLink || "").trim(), ["drive.google.com", "docs.google.com"]),
-      videoUrl: safeHttpsLink((row.VideoURL || "").trim(), ["youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com"])
+      videoUrl: safeHttpsLink((row.VideoURL || "").trim(), ["youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com"])
         || `https://www.youtube.com/watch?v=${youTubeId}`,
       publishedAt: (row.PublishedAt || "").trim(),
       subject,
@@ -277,18 +277,21 @@ export function rowsToLectures(rows: string[][]): LectureRow[] {
 
   return dataRows.flatMap((cols) => {
     const read = (index: number, fallback = "") => index >= 0 ? (cols[index] || "").trim() : fallback
-    const videoTitle = read(titleIdx, cols[0] || "")
-    const youTubeId = extractYouTubeId(read(idIdx, cols[1] || "")) || extractYouTubeId(read(videoUrlIdx))
+    // Preserve the original five-column positional format for legacy feeds.
+    const videoTitle = hasHeader ? read(titleIdx) : (cols[1] || "").trim()
+    const rawId = hasHeader ? read(idIdx) : (cols[2] || "").trim()
+    const youTubeId = extractYouTubeId(rawId) || extractYouTubeId(read(videoUrlIdx))
     if (!videoTitle || !youTubeId) return []
-    const subject = read(subjectIdx) || inferSubject(videoTitle)
-    const chapter = read(chapterIdx) || inferChapter(videoTitle, subject)
+    const subject = (hasHeader ? read(subjectIdx) : (cols[4] || "").trim()) || inferSubject(videoTitle)
+    const chapter = (hasHeader ? read(chapterIdx) : (cols[0] || "").trim()) || inferChapter(videoTitle)
+    const telegramLink = hasHeader ? read(notesIdx) : (cols[3] || "").trim()
     return [{
       chapter,
       videoTitle,
       youTubeId,
-      notesTelegramLink: safeHttpsLink(read(notesIdx), ["t.me"]),
+      notesTelegramLink: safeHttpsLink(telegramLink, ["t.me"]),
       notesDriveLink: safeHttpsLink(read(driveIdx), ["drive.google.com", "docs.google.com"]),
-      videoUrl: safeHttpsLink(read(videoUrlIdx), ["youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com"])
+      videoUrl: safeHttpsLink(read(videoUrlIdx), ["youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com"])
         || `https://www.youtube.com/watch?v=${youTubeId}`,
       publishedAt: read(publishedIdx),
       subject,
