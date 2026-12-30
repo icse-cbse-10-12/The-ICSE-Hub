@@ -141,24 +141,44 @@ export function extractYouTubeId(raw: string): string {
   const value = raw.trim()
   if (!value) return ""
   if (/^[\w-]{11}$/.test(value)) return value
+
   try {
-    const url = new URL(value.startsWith("//") ? `https:${value}` : value)
+    const candidate = value.startsWith("//")
+      ? `https:${value}`
+      : /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
+        ? value
+        : `https://${value}`
+    const url = new URL(candidate)
+    if (url.protocol !== "https:" && url.protocol !== "http:") return ""
+
     const host = url.hostname.toLowerCase().replace(/^www\./, "")
+    const parts = url.pathname.split("/").filter(Boolean)
+    let id = ""
+
     if (host === "youtu.be") {
-      const id = url.pathname.split("/").filter(Boolean)[0] || ""
-      return /^[\w-]{11}$/.test(id) ? id : ""
-    }
-    if (["youtube.com", "m.youtube.com", "music.youtube.com"].includes(host)) {
-      const parts = url.pathname.split("/").filter(Boolean)
-      const id = url.searchParams.get("v") || (
+      id = parts[0] || ""
+    } else if (["youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com"].includes(host)) {
+      id = url.searchParams.get("v") || (
         ["embed", "shorts", "live", "v"].includes(parts[0] || "") ? parts[1] : ""
       ) || ""
-      return /^[\w-]{11}$/.test(id) ? id : ""
     }
+
+    return /^[\w-]{11}$/.test(id) ? id : ""
   } catch {
     return ""
   }
-  return ""
+}
+
+function safeHttpsLink(raw: string, allowedHosts: string[]): string {
+  if (!raw) return ""
+  try {
+    const url = new URL(raw.trim())
+    return url.protocol === "https:" && allowedHosts.includes(url.hostname.toLowerCase())
+      ? url.toString()
+      : ""
+  } catch {
+    return ""
+  }
 }
 
 function inferSubject(title: string): string {
@@ -197,24 +217,41 @@ function inferChapter(title: string, subject: string): string {
     [/growth of nationalism/, "Growth of Nationalism"], [/linear inequation/, "Linear Inequations"], [/analytical chemistry/, "Analytical Chemistry"],
     [/machines/, "Machines"], [/soil resources/, "Soil Resources"], [/wrapper classes|autoboxing/, "Wrapper Classes and Autoboxing"],
   ]
-  return rules.find(([pattern]) => pattern.test(t))?.[1] || (subject === "General" ? "General" : title.trim())
+  return rules.find(([pattern]) => pattern.test(t))?.[1] || "General"
 }
 
 /**
  * Converts Stein API (capital-letter keys) to LectureRow format.
  */
 export function stdinToLectures(
-  data: Array<{ Chapter?: string; VideoTitle?: string; YouTubeID?: string; NotesTelegramLink?: string; Subject?: string }>,
+  data: Array<{
+    Chapter?: string
+    VideoTitle?: string
+    YouTubeID?: string
+    NotesTelegramLink?: string
+    NotesDriveLink?: string
+    VideoURL?: string
+    PublishedAt?: string
+    Subject?: string
+  }>,
 ): LectureRow[] {
-  return data
-    .map((row) => ({
-      chapter: (row.Chapter || "").trim(),
-      videoTitle: (row.VideoTitle || "").trim(),
-      youTubeId: extractYouTubeId(row.YouTubeID || ""),
-      notesTelegramLink: (row.NotesTelegramLink || "").trim(),
-      subject: (row.Subject || "General").trim(),
-    }))
-    .filter((r) => r.chapter && r.videoTitle && r.youTubeId)
+  return data.flatMap((row) => {
+    const videoTitle = (row.VideoTitle || "").trim()
+    const youTubeId = extractYouTubeId(row.YouTubeID || "") || extractYouTubeId(row.VideoURL || "")
+    if (!videoTitle || !youTubeId) return []
+    const subject = (row.Subject || "").trim() || inferSubject(videoTitle)
+    return [{
+      chapter: (row.Chapter || "").trim() || inferChapter(videoTitle, subject),
+      videoTitle,
+      youTubeId,
+      notesTelegramLink: safeHttpsLink((row.NotesTelegramLink || "").trim(), ["t.me"]),
+      notesDriveLink: safeHttpsLink((row.NotesDriveLink || "").trim(), ["drive.google.com", "docs.google.com"]),
+      videoUrl: safeHttpsLink((row.VideoURL || "").trim(), ["youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com"])
+        || `https://www.youtube.com/watch?v=${youTubeId}`,
+      publishedAt: (row.PublishedAt || "").trim(),
+      subject,
+    }]
+  })
 }
 
 /**
@@ -249,9 +286,10 @@ export function rowsToLectures(rows: string[][]): LectureRow[] {
       chapter,
       videoTitle,
       youTubeId,
-      notesTelegramLink: read(notesIdx),
-      notesDriveLink: read(driveIdx),
-      videoUrl: read(videoUrlIdx) || `https://www.youtube.com/watch?v=${youTubeId}`,
+      notesTelegramLink: safeHttpsLink(read(notesIdx), ["t.me"]),
+      notesDriveLink: safeHttpsLink(read(driveIdx), ["drive.google.com", "docs.google.com"]),
+      videoUrl: safeHttpsLink(read(videoUrlIdx), ["youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com"])
+        || `https://www.youtube.com/watch?v=${youTubeId}`,
       publishedAt: read(publishedIdx),
       subject,
     }]

@@ -11,8 +11,6 @@ import {
   Lock,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { ScrollArea } from "@/components/ui/scroll-area"
-import { Badge } from "@/components/ui/badge"
 import { LECTURE_CSV_URL, parseCsv, rowsToLectures, type LectureRow } from "@/lib/icse"
 import { cn } from "@/lib/utils"
 
@@ -167,7 +165,7 @@ export function LectureTheatre() {
       <div className="grid gap-3 sm:gap-4">
         {chapters.length === 0 ? (
           <div className="rounded-xl border border-border bg-card p-8 text-center">
-            <p className="text-muted-foreground">No lectures available for this subject.</p>
+            <p className="text-muted-foreground">No matching lectures. Try a different search or subject filter.</p>
           </div>
         ) : (
           chapters.map((chapter) => {
@@ -212,7 +210,7 @@ export function LectureTheatre() {
                           type="button"
                           onClick={() => {
                             if (lecture.notesTelegramLink) {
-                              window.open(lecture.notesTelegramLink, "_blank")
+                              window.open(lecture.notesTelegramLink, "_blank", "noopener,noreferrer")
                             }
                           }}
                           disabled={!lecture.notesTelegramLink}
@@ -305,7 +303,7 @@ export function LectureTheatre() {
                 <Button
                   type="button"
                   onClick={() => {
-                    window.open(activeVideo.notesTelegramLink, "_blank")
+                    window.open(activeVideo.notesTelegramLink, "_blank", "noopener,noreferrer")
                     setShowVideoModal(false)
                   }}
                   className="w-full bg-gold font-semibold text-gold-foreground hover:bg-gold/90"
