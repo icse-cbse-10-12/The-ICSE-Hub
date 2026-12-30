@@ -58,6 +58,9 @@ export interface LectureRow {
   videoTitle: string
   youTubeId: string
   notesTelegramLink: string
+  notesDriveLink?: string
+  videoUrl?: string
+  publishedAt?: string
   subject: string
 }
 
@@ -135,56 +138,120 @@ export function parseCsv(text: string): string[][] {
  */
 export function extractYouTubeId(raw: string): string {
   if (!raw || typeof raw !== "string") return ""
-  
-  let value = raw.trim()
+  const value = raw.trim()
   if (!value) return ""
-  
-  // Remove query parameters and fragments
-  const hashIdx = value.indexOf("#")
-  if (hashIdx !== -1) value = value.slice(0, hashIdx)
-  
-  const qIdx = value.indexOf("?")
-  if (qIdx !== -1) value = value.slice(0, qIdx)
-  
-  // Pattern matching for different URL formats
-  const patterns = [
-    /(?:youtube\.com\/watch\?v=)([\w-]{11})/,
-    /(?:youtu\.be\/)([\w-]{11})/,
-    /(?:youtube\.com\/embed\/)([\w-]{11})/,
-    /(?:youtube\.com\/v\/)([\w-]{11})/,
-  ]
-  
-  for (const p of patterns) {
-    const match = value.match(p)
-    if (match) {
-      const id = match[1]
-      // Validate it's exactly 11 characters and contains only word chars or hyphens
-      if (/^[\w-]{11}$/.test(id)) return id
-    }
-  }
-  
-  // If it looks like a bare ID (11 chars, word chars + hyphen)
   if (/^[\w-]{11}$/.test(value)) return value
-  
-  // Invalid entry—return empty string instead of crashing
-  return ""
+
+  try {
+    const candidate = value.startsWith("//")
+      ? `https:${value}`
+      : /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
+        ? value
+        : `https://${value}`
+    const url = new URL(candidate)
+    if (url.protocol !== "https:" && url.protocol !== "http:") return ""
+
+    const host = url.hostname.toLowerCase().replace(/^www\./, "")
+    const parts = url.pathname.split("/").filter(Boolean)
+    let id = ""
+
+    if (host === "youtu.be") {
+      id = parts[0] || ""
+    } else if (["youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com"].includes(host)) {
+      id = url.searchParams.get("v") || (
+        ["embed", "shorts", "live", "v"].includes(parts[0] || "") ? parts[1] : ""
+      ) || ""
+    }
+
+    return /^[\w-]{11}$/.test(id) ? id : ""
+  } catch {
+    return ""
+  }
+}
+
+function safeHttpsLink(raw: string, allowedHosts: string[]): string {
+  if (!raw) return ""
+  try {
+    const url = new URL(raw.trim())
+    return url.protocol === "https:" && allowedHosts.includes(url.hostname.toLowerCase())
+      ? url.toString()
+      : ""
+  } catch {
+    return ""
+  }
+}
+
+function inferSubject(title: string): string {
+  const t = title.toLowerCase()
+  const rules: Array<[RegExp, string]> = [
+    [/\b(physics|force|work, power|energy|spectrum|refraction|lens|machines|electrostatics|current electricity|heat)\b/, "Physics"],
+    [/\b(chemistry|chemical|bonding|periodic table|electrolysis|acid|base|salt|organic chemistry|hydrocarbon|iupac|mole concept|stoichiometry|analytical chemistry)\b/, "Chemistry"],
+    [/\b(biology|photosynthesis|chromosome|cell division|genetics|transpiration|roots|absorption|plant|human reproduction|nervous system)\b/, "Biology"],
+    [/\b(maths|mathematics|banking|shares|dividend|gst|goods and service tax|inequation|quadratic|trigonometry|mensuration|statistics)\b/, "Maths"],
+    [/\b(geography|climate|water resources|natural vegetation|soil resources|topography|transport)\b/, "Geography"],
+    [/\b(history|independence|national movement|nationalism|revolt of 1857|first war|lord lytton)\b/, "History"],
+    [/\b(civics|union parliament|president|vice president|judiciary|prime minister)\b/, "Civics"],
+    [/\b(english language|specimen paper|grammar|voice|composition|letter writing)\b/, "English Language"],
+    [/\b(english literature|julius caesar|photographer|the elevator|prose|poem|drama)\b/, "English Literature"],
+    [/\b(java|computer|wrapper classes|autoboxing|method conversion)\b/, "Computer"],
+  ]
+  return rules.find(([pattern]) => pattern.test(t))?.[1] || "General"
+}
+
+function inferChapter(title: string): string {
+  const t = title.toLowerCase()
+  const rules: Array<[RegExp, string]> = [
+    [/force/, "Force"], [/goods and service tax|\bgst\b/, "Goods and Service Tax"],
+    [/periodic table/, "Periodic Table"], [/chromosome|cell division/, "Structure of Chromosomes and Cell Division"],
+    [/banking/, "Banking"], [/work, power|work and power/, "Work, Power and Energy"],
+    [/genetics/, "Genetics"], [/climate/, "Climate"], [/union parliament/, "The Union Parliament"],
+    [/shares.*dividend|dividend.*shares/, "Shares and Dividends"], [/chemical bonding|types of chemical bonds|octet|duplet/, "Chemical Bonding"],
+    [/acids, bases|acids bases|salts/, "Acids, Bases and Salts"], [/photosynthesis/, "Photosynthesis"],
+    [/organic chemistry|hydrocarbon|iupac|functional groups/, "Organic Chemistry"], [/water resources/, "Water Resources"],
+    [/electrolysis/, "Electrolysis"], [/first war|revolt of 1857/, "The First War of Independence (1857)"],
+    [/chemical coordination/, "Chemical Coordination in Plants"], [/natural vegetation/, "Natural Vegetation"],
+    [/spectrum/, "Spectrum"], [/refraction.*lens|lens/, "Refraction through a Lens"], [/julius caesar/, "Julius Caesar"],
+    [/second phase of national movement/, "The Second Phase of the National Movement"], [/president.*vice president/, "The President and Vice-President"],
+    [/photographer/, "With the Photographer"], [/transpiration/, "Transpiration"], [/mole concept|stoichiometry/, "Mole Concept and Stoichiometry"],
+    [/the elevator/, "The Elevator"], [/refraction at plane/, "Refraction at Plane Surfaces"], [/absorption by roots/, "Absorption by Roots"],
+    [/growth of nationalism/, "Growth of Nationalism"], [/linear inequation/, "Linear Inequations"], [/analytical chemistry/, "Analytical Chemistry"],
+    [/machines/, "Machines"], [/soil resources/, "Soil Resources"], [/wrapper classes|autoboxing/, "Wrapper Classes and Autoboxing"],
+  ]
+  return rules.find(([pattern]) => pattern.test(t))?.[1] || "General"
 }
 
 /**
  * Converts Stein API (capital-letter keys) to LectureRow format.
  */
 export function stdinToLectures(
-  data: Array<{ Chapter?: string; VideoTitle?: string; YouTubeID?: string; NotesTelegramLink?: string; Subject?: string }>,
+  data: Array<{
+    Chapter?: string
+    VideoTitle?: string
+    YouTubeID?: string
+    NotesTelegramLink?: string
+    NotesDriveLink?: string
+    VideoURL?: string
+    PublishedAt?: string
+    Subject?: string
+  }>,
 ): LectureRow[] {
-  return data
-    .map((row) => ({
-      chapter: (row.Chapter || "").trim(),
-      videoTitle: (row.VideoTitle || "").trim(),
-      youTubeId: extractYouTubeId(row.YouTubeID || ""),
-      notesTelegramLink: (row.NotesTelegramLink || "").trim(),
-      subject: (row.Subject || "General").trim(),
-    }))
-    .filter((r) => r.chapter && r.videoTitle && r.youTubeId)
+  return data.flatMap((row) => {
+    const videoTitle = (row.VideoTitle || "").trim()
+    const youTubeId = extractYouTubeId(row.YouTubeID || "") || extractYouTubeId(row.VideoURL || "")
+    if (!videoTitle || !youTubeId) return []
+    const subject = (row.Subject || "").trim() || inferSubject(videoTitle)
+    return [{
+      chapter: (row.Chapter || "").trim() || inferChapter(videoTitle),
+      videoTitle,
+      youTubeId,
+      notesTelegramLink: safeHttpsLink((row.NotesTelegramLink || "").trim(), ["t.me"]),
+      notesDriveLink: safeHttpsLink((row.NotesDriveLink || "").trim(), ["drive.google.com", "docs.google.com"]),
+      videoUrl: safeHttpsLink((row.VideoURL || "").trim(), ["youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com"])
+        || `https://www.youtube.com/watch?v=${youTubeId}`,
+      publishedAt: (row.PublishedAt || "").trim(),
+      subject,
+    }]
+  })
 }
 
 /**
@@ -194,34 +261,40 @@ export function stdinToLectures(
  */
 export function rowsToLectures(rows: string[][]): LectureRow[] {
   if (rows.length === 0) return []
-
-  const header = rows[0].map((h) => h.trim().toLowerCase())
-  const findIndex = (...names: string[]) =>
-    header.findIndex((h) => names.some((n) => h.includes(n)))
-
-  const chapterIdx = findIndex("chapter")
-  const titleIdx = findIndex("videotitle", "title", "video")
-  const idIdx = findIndex("youtubeid", "youtube", "video id", "videoid", "id", "link")
-  const notesIdx = findIndex("notestelegram", "telegram", "notes")
-  const subjectIdx = findIndex("subject")
-
-  const hasHeader = chapterIdx !== -1 || titleIdx !== -1
+  const normalize = (value: string) => value.replace(/^\uFEFF/, "").trim().toLowerCase().replace(/[^a-z0-9]/g, "")
+  const header = rows[0].map(normalize)
+  const findIndex = (...names: string[]) => header.findIndex((h) => names.some((n) => h === normalize(n)))
+  const chapterIdx = findIndex("Chapter")
+  const titleIdx = findIndex("VideoTitle", "Title")
+  const idIdx = findIndex("YouTubeID", "YouTube", "VideoID", "Link")
+  const notesIdx = findIndex("NotesTelegramLink", "TelegramNotes", "Telegram")
+  const subjectIdx = findIndex("Subject")
+  const driveIdx = findIndex("NotesDriveLink", "DriveNotes", "GoogleDrive")
+  const videoUrlIdx = findIndex("VideoURL", "YouTubeURL")
+  const publishedIdx = findIndex("PublishedAt", "PublishedDate")
+  const hasHeader = titleIdx !== -1 || idIdx !== -1
   const dataRows = hasHeader ? rows.slice(1) : rows
 
-  return dataRows
-    .map((cols) => {
-      const chapter = (cols[hasHeader && chapterIdx !== -1 ? chapterIdx : 0] || "").trim()
-      const videoTitle = (cols[hasHeader && titleIdx !== -1 ? titleIdx : 1] || "").trim()
-      const rawId = (cols[hasHeader && idIdx !== -1 ? idIdx : 2] || "").trim()
-      const notesTelegramLink = (cols[hasHeader && notesIdx !== -1 ? notesIdx : 3] || "").trim()
-      const subject = (cols[hasHeader && subjectIdx !== -1 ? subjectIdx : 4] || "").trim() || "General"
-      return {
-        chapter,
-        videoTitle,
-        youTubeId: extractYouTubeId(rawId),
-        notesTelegramLink,
-        subject,
-      }
-    })
-    .filter((r) => r.chapter && r.videoTitle && r.youTubeId)
+  return dataRows.flatMap((cols) => {
+    const read = (index: number, fallback = "") => index >= 0 ? (cols[index] || "").trim() : fallback
+    // Preserve the original five-column positional format for legacy feeds.
+    const videoTitle = hasHeader ? read(titleIdx) : (cols[1] || "").trim()
+    const rawId = hasHeader ? read(idIdx) : (cols[2] || "").trim()
+    const youTubeId = extractYouTubeId(rawId) || extractYouTubeId(read(videoUrlIdx))
+    if (!videoTitle || !youTubeId) return []
+    const subject = (hasHeader ? read(subjectIdx) : (cols[4] || "").trim()) || inferSubject(videoTitle)
+    const chapter = (hasHeader ? read(chapterIdx) : (cols[0] || "").trim()) || inferChapter(videoTitle)
+    const telegramLink = hasHeader ? read(notesIdx) : (cols[3] || "").trim()
+    return [{
+      chapter,
+      videoTitle,
+      youTubeId,
+      notesTelegramLink: safeHttpsLink(telegramLink, ["t.me"]),
+      notesDriveLink: safeHttpsLink(read(driveIdx), ["drive.google.com", "docs.google.com"]),
+      videoUrl: safeHttpsLink(read(videoUrlIdx), ["youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com"])
+        || `https://www.youtube.com/watch?v=${youTubeId}`,
+      publishedAt: read(publishedIdx),
+      subject,
+    }]
+  })
 }
