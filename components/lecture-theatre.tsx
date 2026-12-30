@@ -22,6 +22,7 @@ export function LectureTheatre() {
   const [lectures, setLectures] = useState<LectureRow[]>([])
   const [status, setStatus] = useState<Status>("loading")
   const [activeSubject, setActiveSubject] = useState<string>("All")
+  const [searchQuery, setSearchQuery] = useState("")
   const [activeVideo, setActiveVideo] = useState<LectureRow | null>(null)
   const [showVideoModal, setShowVideoModal] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
@@ -69,9 +70,13 @@ export function LectureTheatre() {
 
   // Filter lectures by active subject
   const filteredLectures = useMemo(() => {
-    if (activeSubject === "All") return lectures
-    return lectures.filter((l) => l.subject === activeSubject)
-  }, [lectures, activeSubject])
+    const query = searchQuery.trim().toLowerCase()
+    return lectures.filter((lecture) => {
+      const subjectMatches = activeSubject === "All" || lecture.subject === activeSubject
+      const searchMatches = !query || [lecture.videoTitle, lecture.chapter, lecture.subject].some((value) => value.toLowerCase().includes(query))
+      return subjectMatches && searchMatches
+    })
+  }, [lectures, activeSubject, searchQuery])
 
   // Extract unique chapters from filtered lectures
   const chapters = useMemo(() => {
@@ -145,6 +150,19 @@ export function LectureTheatre() {
         </div>
       </div>
 
+      {/* Search lectures by title, chapter, or subject */}
+      <div className="w-full">
+        <label htmlFor="lecture-search" className="sr-only">Search lectures</label>
+        <input
+          id="lecture-search"
+          type="search"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Search lectures, chapters, or subjects..."
+          className="w-full rounded-lg border border-border bg-card px-4 py-3 text-sm text-foreground outline-none transition focus-visible:ring-2 focus-visible:ring-gold"
+        />
+      </div>
+
       {/* Chapters grouped as mobile action cards */}
       <div className="grid gap-3 sm:gap-4">
         {chapters.length === 0 ? (
@@ -209,15 +227,26 @@ export function LectureTheatre() {
                           {lecture.notesTelegramLink ? (
                             <>
                               <FileText className="size-4" aria-hidden="true" />
-                              View Notes
+                              Telegram Notes
                             </>
                           ) : (
                             <>
                               <Lock className="size-3.5" aria-hidden="true" />
-                              <span className="text-xs">Coming Soon</span>
+                              <span className="text-xs">Telegram Unavailable</span>
                             </>
                           )}
                         </Button>
+                        {lecture.notesDriveLink && (
+                          <Button
+                            type="button"
+                            onClick={() => window.open(lecture.notesDriveLink, "_blank", "noopener,noreferrer")}
+                            variant="outline"
+                            className="flex-1 border-border text-foreground hover:bg-secondary"
+                          >
+                            <FileText className="size-4" aria-hidden="true" />
+                            Drive Notes
+                          </Button>
+                        )}
                       </div>
                     </div>
                   ))}

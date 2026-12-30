@@ -58,6 +58,9 @@ export interface LectureRow {
   videoTitle: string
   youTubeId: string
   notesTelegramLink: string
+  notesDriveLink?: string
+  videoUrl?: string
+  publishedAt?: string
   subject: string
 }
 
@@ -135,39 +138,66 @@ export function parseCsv(text: string): string[][] {
  */
 export function extractYouTubeId(raw: string): string {
   if (!raw || typeof raw !== "string") return ""
-  
-  let value = raw.trim()
+  const value = raw.trim()
   if (!value) return ""
-  
-  // Remove query parameters and fragments
-  const hashIdx = value.indexOf("#")
-  if (hashIdx !== -1) value = value.slice(0, hashIdx)
-  
-  const qIdx = value.indexOf("?")
-  if (qIdx !== -1) value = value.slice(0, qIdx)
-  
-  // Pattern matching for different URL formats
-  const patterns = [
-    /(?:youtube\.com\/watch\?v=)([\w-]{11})/,
-    /(?:youtu\.be\/)([\w-]{11})/,
-    /(?:youtube\.com\/embed\/)([\w-]{11})/,
-    /(?:youtube\.com\/v\/)([\w-]{11})/,
-  ]
-  
-  for (const p of patterns) {
-    const match = value.match(p)
-    if (match) {
-      const id = match[1]
-      // Validate it's exactly 11 characters and contains only word chars or hyphens
-      if (/^[\w-]{11}$/.test(id)) return id
-    }
-  }
-  
-  // If it looks like a bare ID (11 chars, word chars + hyphen)
   if (/^[\w-]{11}$/.test(value)) return value
-  
-  // Invalid entry—return empty string instead of crashing
+  try {
+    const url = new URL(value.startsWith("//") ? `https:${value}` : value)
+    const host = url.hostname.toLowerCase().replace(/^www\./, "")
+    if (host === "youtu.be") {
+      const id = url.pathname.split("/").filter(Boolean)[0] || ""
+      return /^[\w-]{11}$/.test(id) ? id : ""
+    }
+    if (["youtube.com", "m.youtube.com", "music.youtube.com"].includes(host)) {
+      const parts = url.pathname.split("/").filter(Boolean)
+      const id = url.searchParams.get("v") || (
+        ["embed", "shorts", "live", "v"].includes(parts[0] || "") ? parts[1] : ""
+      ) || ""
+      return /^[\w-]{11}$/.test(id) ? id : ""
+    }
+  } catch {
+    return ""
+  }
   return ""
+}
+
+function inferSubject(title: string): string {
+  const t = title.toLowerCase()
+  const rules: Array<[RegExp, string]> = [
+    [/\b(physics|force|work, power|energy|spectrum|refraction|lens|machines|electrostatics|current electricity|heat)\b/, "Physics"],
+    [/\b(chemistry|chemical|bonding|periodic table|electrolysis|acid|base|salt|organic chemistry|hydrocarbon|iupac|mole concept|stoichiometry|analytical chemistry)\b/, "Chemistry"],
+    [/\b(biology|photosynthesis|chromosome|cell division|genetics|transpiration|roots|absorption|plant|human reproduction|nervous system)\b/, "Biology"],
+    [/\b(maths|mathematics|banking|shares|dividend|gst|goods and service tax|inequation|quadratic|trigonometry|mensuration|statistics)\b/, "Maths"],
+    [/\b(geography|climate|water resources|natural vegetation|soil resources|topography|transport)\b/, "Geography"],
+    [/\b(history|independence|national movement|nationalism|revolt of 1857|first war|lord lytton)\b/, "History"],
+    [/\b(civics|union parliament|president|vice president|judiciary|prime minister)\b/, "Civics"],
+    [/\b(english language|specimen paper|grammar|voice|composition|letter writing)\b/, "English Language"],
+    [/\b(english literature|julius caesar|photographer|the elevator|prose|poem|drama)\b/, "English Literature"],
+    [/\b(java|computer|wrapper classes|autoboxing|method conversion)\b/, "Computer"],
+  ]
+  return rules.find(([pattern]) => pattern.test(t))?.[1] || "General"
+}
+
+function inferChapter(title: string, subject: string): string {
+  const t = title.toLowerCase()
+  const rules: Array<[RegExp, string]> = [
+    [/force/, "Force"], [/goods and service tax|\bgst\b/, "Goods and Service Tax"],
+    [/periodic table/, "Periodic Table"], [/chromosome|cell division/, "Structure of Chromosomes and Cell Division"],
+    [/banking/, "Banking"], [/work, power|work and power/, "Work, Power and Energy"],
+    [/genetics/, "Genetics"], [/climate/, "Climate"], [/union parliament/, "The Union Parliament"],
+    [/shares.*dividend|dividend.*shares/, "Shares and Dividends"], [/chemical bonding|types of chemical bonds|octet|duplet/, "Chemical Bonding"],
+    [/acids, bases|acids bases|salts/, "Acids, Bases and Salts"], [/photosynthesis/, "Photosynthesis"],
+    [/organic chemistry|hydrocarbon|iupac|functional groups/, "Organic Chemistry"], [/water resources/, "Water Resources"],
+    [/electrolysis/, "Electrolysis"], [/first war|revolt of 1857/, "The First War of Independence (1857)"],
+    [/chemical coordination/, "Chemical Coordination in Plants"], [/natural vegetation/, "Natural Vegetation"],
+    [/spectrum/, "Spectrum"], [/refraction.*lens|lens/, "Refraction through a Lens"], [/julius caesar/, "Julius Caesar"],
+    [/second phase of national movement/, "The Second Phase of the National Movement"], [/president.*vice president/, "The President and Vice-President"],
+    [/photographer/, "With the Photographer"], [/transpiration/, "Transpiration"], [/mole concept|stoichiometry/, "Mole Concept and Stoichiometry"],
+    [/the elevator/, "The Elevator"], [/refraction at plane/, "Refraction at Plane Surfaces"], [/absorption by roots/, "Absorption by Roots"],
+    [/growth of nationalism/, "Growth of Nationalism"], [/linear inequation/, "Linear Inequations"], [/analytical chemistry/, "Analytical Chemistry"],
+    [/machines/, "Machines"], [/soil resources/, "Soil Resources"], [/wrapper classes|autoboxing/, "Wrapper Classes and Autoboxing"],
+  ]
+  return rules.find(([pattern]) => pattern.test(t))?.[1] || (subject === "General" ? "General" : title.trim())
 }
 
 /**
@@ -194,34 +224,36 @@ export function stdinToLectures(
  */
 export function rowsToLectures(rows: string[][]): LectureRow[] {
   if (rows.length === 0) return []
-
-  const header = rows[0].map((h) => h.trim().toLowerCase())
-  const findIndex = (...names: string[]) =>
-    header.findIndex((h) => names.some((n) => h.includes(n)))
-
-  const chapterIdx = findIndex("chapter")
-  const titleIdx = findIndex("videotitle", "title", "video")
-  const idIdx = findIndex("youtubeid", "youtube", "video id", "videoid", "id", "link")
-  const notesIdx = findIndex("notestelegram", "telegram", "notes")
-  const subjectIdx = findIndex("subject")
-
-  const hasHeader = chapterIdx !== -1 || titleIdx !== -1
+  const normalize = (value: string) => value.replace(/^\uFEFF/, "").trim().toLowerCase().replace(/[^a-z0-9]/g, "")
+  const header = rows[0].map(normalize)
+  const findIndex = (...names: string[]) => header.findIndex((h) => names.some((n) => h === normalize(n)))
+  const chapterIdx = findIndex("Chapter")
+  const titleIdx = findIndex("VideoTitle", "Title")
+  const idIdx = findIndex("YouTubeID", "YouTube", "VideoID", "Link")
+  const notesIdx = findIndex("NotesTelegramLink", "TelegramNotes", "Telegram")
+  const subjectIdx = findIndex("Subject")
+  const driveIdx = findIndex("NotesDriveLink", "DriveNotes", "GoogleDrive")
+  const videoUrlIdx = findIndex("VideoURL", "YouTubeURL")
+  const publishedIdx = findIndex("PublishedAt", "PublishedDate")
+  const hasHeader = titleIdx !== -1 || idIdx !== -1
   const dataRows = hasHeader ? rows.slice(1) : rows
 
-  return dataRows
-    .map((cols) => {
-      const chapter = (cols[hasHeader && chapterIdx !== -1 ? chapterIdx : 0] || "").trim()
-      const videoTitle = (cols[hasHeader && titleIdx !== -1 ? titleIdx : 1] || "").trim()
-      const rawId = (cols[hasHeader && idIdx !== -1 ? idIdx : 2] || "").trim()
-      const notesTelegramLink = (cols[hasHeader && notesIdx !== -1 ? notesIdx : 3] || "").trim()
-      const subject = (cols[hasHeader && subjectIdx !== -1 ? subjectIdx : 4] || "").trim() || "General"
-      return {
-        chapter,
-        videoTitle,
-        youTubeId: extractYouTubeId(rawId),
-        notesTelegramLink,
-        subject,
-      }
-    })
-    .filter((r) => r.chapter && r.videoTitle && r.youTubeId)
+  return dataRows.flatMap((cols) => {
+    const read = (index: number, fallback = "") => index >= 0 ? (cols[index] || "").trim() : fallback
+    const videoTitle = read(titleIdx, cols[0] || "")
+    const youTubeId = extractYouTubeId(read(idIdx, cols[1] || "")) || extractYouTubeId(read(videoUrlIdx))
+    if (!videoTitle || !youTubeId) return []
+    const subject = read(subjectIdx) || inferSubject(videoTitle)
+    const chapter = read(chapterIdx) || inferChapter(videoTitle, subject)
+    return [{
+      chapter,
+      videoTitle,
+      youTubeId,
+      notesTelegramLink: read(notesIdx),
+      notesDriveLink: read(driveIdx),
+      videoUrl: read(videoUrlIdx) || `https://www.youtube.com/watch?v=${youTubeId}`,
+      publishedAt: read(publishedIdx),
+      subject,
+    }]
+  })
 }
